@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ตารางซ้อมมาราธอน 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;background:oklch(0.975 0.004 80);}
+  button{font-family:inherit;}
+</style>
+</head>
+<body>
+<div style="min-height:100vh;width:100%;background:oklch(0.975 0.004 80);font-family:'IBM Plex Sans Thai',sans-serif;color:oklch(0.28 0.01 70);padding:clamp(16px,4vw,40px);">
+  <div id="app" style="max-width:1140px;margin:0 auto;display:flex;flex-direction:column;gap:18px;"></div>
+</div>
+
+<script>
+// ponytail: replaces the proprietary DCLogic bundle with plain DOM. Same markup/styles, data from plan.json.
+const thMon=['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+const thMonS=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const thDowF=['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'];
+const thDowS=['อา','จ','อ','พ','พฤ','ศ','ส'];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hexA=(hex,a)=>{const n=parseInt(hex.slice(1),16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;};
+const kmShort=dist=>dist.replace(/\s*km/i,'').trim();
+const todayStr=()=>{const t=new Date();return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;};
+
+let DATA, days, byDate, months, maxKm, state, handlers;
+
+(async function(){
+  DATA = await fetch('plan.json').then(r=>{ if(!r.ok) throw new Error('plan.json '+r.status); return r.json(); });
+  const {types,phases,plan}=DATA;
+  days = plan.map(p=>{
+    const [y,mo,d]=p.date.split('-').map(Number);
+    const t=types[p.type]||{th:p.type,color:'#999',key:'x'};
+    const ph=phases[p.phase]||{th:p.phase,tint:'#fff'};
+    return {...p,y,mo,d,dt:new Date(y,mo-1,d),dow:new Date(y,mo-1,d).getDay(),
+      typeTh:t.th,color:t.color,typeKey:t.key,phaseTh:ph.th,phaseTint:ph.tint,kmLabel:kmShort(p.dist||'')};
+  });
+  byDate={}; days.forEach(d=>byDate[d.date]=d);
+  maxKm=Math.max(...days.map(d=>d.km),1);
+
+  // months covering the plan's date range
+  const first=days[0], last=days[days.length-1];
+  months=[];
+  for(let y=first.y,mo=first.mo;;){
+    const lead=new Date(y,mo-1,1).getDay(), dim=new Date(y,mo,0).getDate(), cells=[];
+    for(let i=0;i<lead;i++) cells.push({blank:true});
+    for(let d=1;d<=dim;d++){
+      const ds=`${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+      cells.push({blank:false,date:ds,n:d,pd:byDate[ds]});
+    }
+    months.push({y,mo,label:thMon[mo-1]+' '+y,cells});
+    if(y===last.y&&mo===last.mo) break;
+    mo++; if(mo>12){mo=1;y++;}
+  }
+
+  // initial selection: today's session, else nearest upcoming, else last day (after race)
+  const today=new Date(); today.setHours(0,0,0,0);
+  const sel=(days.find(d=>d.dt>=today)||days[days.length-1]).date;
+  const mIdx=Math.max(0, months.findIndex(m=>m.cells.some(c=>!c.blank&&c.date===sel)));
+  state={sel, mIdx, isWide:window.innerWidth>=880};
+
+  window.addEventListener('resize',()=>{const w=window.innerWidth>=880; if(w!==state.isWide){state.isWide=w; render();}});
+  render();
+})().catch(e=>{
+  document.getElementById('app').innerHTML='<div style="padding:24px;font:500 14px/1.6 \'IBM Plex Sans Thai\';color:#b3261e;">โหลด plan.json ไม่ได้: '+esc(e.message)+
+    '<br>เปิดผ่าน static server (เช่น <code>python -m http.server</code>) ไม่ใช่ double-click ไฟล์</div>';
+  console.error(e);
+});
+
+function setState(patch){ Object.assign(state,patch); render(); }
+
+function daysToRace(){
+  const today=new Date(); today.setHours(0,0,0,0);
+  const r=byDate[DATA.meta.raceDate]; if(!r) return '';
+  return Math.max(0, Math.round((r.dt-today)/86400000));
+}
+function dateThai(d){ return thDowF[d.dow]+' '+d.d+' '+thMonS[d.mo-1]+' '+d.y; }
+
+function render(){
+  const wide=state.isWide, m=months[state.mIdx], tStr=todayStr();
+  handlers={};
+  const H=fn=>{const id='h'+(Object.keys(handlers).length); handlers[id]=fn; return id;};
+
+  const dowHead=thDowS.map(d=>`<div style="text-align:center;font:600 11px/1 'IBM Plex Mono';color:oklch(0.66 0.01 70);">${d}</div>`).join('');
+
+  const cells=m.cells.map(c=>{
+    if(c.blank) return `<div style="min-height:${wide?'82px':'54px'}"></div>`;
+    const pd=c.pd, has=!!pd, selected=c.date===state.sel, isToday=c.date===tStr;
+    const num=`<span style="font:${has?'600 ':'400 '}${wide?'15px':'13px'}/1 'IBM Plex Mono';color:${has?'oklch(0.3 0.01 70)':'oklch(0.74 0.01 70)'}">${c.n}</span>`;
+    const corner=isToday
+      ?`<span style="font:600 9px/1 'IBM Plex Mono';letter-spacing:0.04em;color:oklch(0.5 0.13 150);">วันนี้</span>`
+      :(has&&pd.kmLabel?`<span style="font:500 10px/1 'IBM Plex Mono';color:oklch(0.6 0.01 70);">${esc(pd.kmLabel)}</span>`:'');
+    const kmLab=corner;
+    let body='';
+    if(has){
+      const typeTxt=wide?`<span style="font:500 11px/1.2 'IBM Plex Mono';color:oklch(0.42 0.01 70);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(pd.type)}</span>`:'';
+      body=`<div style="display:flex;align-items:center;gap:6px;margin-top:auto;min-width:0;">
+        <span style="width:8px;height:8px;border-radius:50%;background:${pd.color};flex:0 0 8px;"></span>${typeTxt}</div>`;
+    }
+    const ring=selected?('inset 0 0 0 1.5px '+pd.color):(isToday?'inset 0 0 0 1.5px oklch(0.6 0.13 150)':'inset 0 0 0 1px oklch(0.94 0.004 80)');
+    const cellStyle=`min-height:${wide?'82px':'54px'};padding:${wide?'9px 10px':'6px 5px'};border-radius:13px;display:flex;flex-direction:column;gap:4px;cursor:${has?'pointer':'default'};`
+      +`background:${selected?'oklch(0.96 0.012 80)':(isToday?'oklch(0.95 0.05 150)':'oklch(0.988 0.003 80)')};box-shadow:${ring};`;
+    const tap=has?` data-h="${H(()=>setState({sel:c.date}))}"`:'';
+    return `<div style="${cellStyle}"${tap}><div style="display:flex;align-items:baseline;justify-content:space-between;gap:4px;">${num}${kmLab}</div>${body}</div>`;
+  }).join('');
+
+  // legend
+  const legend=Object.values(reduceTypes()).map(t=>
+    `<div style="display:flex;align-items:center;gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:${t.color};"></span><span style="font:500 12px/1 'IBM Plex Mono';color:oklch(0.5 0.01 70);">${esc(t.en)}</span></div>`
+  ).join('');
+
+  const detail=mkDetail(state.sel,H);
+
+  const prevH=H(()=>setState({mIdx:Math.max(0,state.mIdx-1)}));
+  const nextH=H(()=>setState({mIdx:Math.min(months.length-1,state.mIdx+1)}));
+  const layout=wide?'display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start;':'display:flex;flex-direction:column;gap:16px;';
+
+  document.getElementById('app').innerHTML=`
+    <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;">
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        <div style="font:500 11px/1 'IBM Plex Mono';letter-spacing:0.14em;color:oklch(0.6 0.01 70);text-transform:uppercase;">Marathon Training 2026</div>
+        <div style="font:600 clamp(22px,3vw,30px)/1.1 'IBM Plex Sans Thai';">ตารางซ้อมมาราธอน</div>
+      </div>
+      <div style="background:oklch(0.22 0.012 70);border-radius:18px;padding:14px 20px;color:oklch(0.96 0.004 80);display:flex;align-items:center;gap:18px;">
+        <div><div style="font:500 9px/1 'IBM Plex Mono';letter-spacing:0.12em;color:oklch(0.72 0.01 70);text-transform:uppercase;margin-bottom:6px;">เหลืออีก</div><div style="display:flex;align-items:baseline;gap:5px;"><span style="font:600 30px/1 'IBM Plex Mono';">${daysToRace()}</span><span style="font:500 13px/1 'IBM Plex Sans Thai';color:oklch(0.78 0.01 70);">วัน</span></div></div>
+        <div style="width:1px;height:38px;background:oklch(0.35 0.012 70);"></div>
+        <div><div style="font:400 12px/1.4 'IBM Plex Sans Thai';color:oklch(0.82 0.01 70);">${esc(dateThai(byDate[DATA.meta.raceDate]))}</div><div style="font:500 12px/1.4 'IBM Plex Mono';color:oklch(0.78 0.01 70);margin-top:2px;">เป้า ${esc(DATA.meta.goal)} · ${esc(DATA.meta.targetPace)}</div></div>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:14px;padding:2px;">${legend}</div>
+
+    <div style="${layout}">
+      <section style="background:#fff;border:1px solid oklch(0.92 0.004 80);border-radius:22px;padding:clamp(14px,2.5vw,22px);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+          <button data-h="${prevH}" style="border:none;background:oklch(0.965 0.004 80);width:38px;height:38px;border-radius:12px;font-size:18px;color:oklch(0.4 0.01 70);cursor:pointer;">‹</button>
+          <div style="font:600 clamp(18px,2.4vw,22px)/1.1 'IBM Plex Sans Thai';">${esc(m.label)}</div>
+          <button data-h="${nextH}" style="border:none;background:oklch(0.965 0.004 80);width:38px;height:38px;border-radius:12px;font-size:18px;color:oklch(0.4 0.01 70);cursor:pointer;">›</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:8px;">${dowHead}</div>
+        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;">${cells}</div>
+      </section>
+      <aside style="${wide?'position:sticky;top:18px;':''}">${detail}</aside>
+    </div>`;
+
+  document.querySelectorAll('[data-h]').forEach(el=>el.addEventListener('click',()=>handlers[el.dataset.h]()));
+}
+
+// dedupe types by key for the legend (Easy + Easy+Strides share a bucket)
+function reduceTypes(){
+  const out={};
+  for(const [name,t] of Object.entries(DATA.types)){ if(!out[t.key]) out[t.key]={...t,en:name}; }
+  return out;
+}
+
+function mkDetail(date,H){
+  const d=byDate[date]; if(!d) return '';
+  const selD=d;
+  // week strip
+  const slots=Array(7).fill(null);
+  days.filter(x=>x.week===selD.week).forEach(x=>slots[x.dow]=x);
+  const strip=slots.map((x,i)=>{
+    if(!x) return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;"><span style="font:500 9px/1 'IBM Plex Mono';color:oklch(0.65 0.01 70);">${thDowS[i]}</span><span style="width:100%;height:26px;border-radius:6px;background:oklch(0.965 0.003 80);"></span><span style="font:500 9px/1 'IBM Plex Mono';color:oklch(0.55 0.01 70);"></span></div>`;
+    const sel=x.date===state.sel;
+    const bg=hexA(x.color, x.km?(0.3+0.7*(x.km/maxKm)):0.28);
+    const tap=H(()=>setState({sel:x.date}));
+    return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;cursor:pointer;" data-h="${tap}"><span style="font:500 9px/1 'IBM Plex Mono';color:oklch(0.65 0.01 70);">${thDowS[i]}</span><span style="width:100%;height:26px;border-radius:6px;cursor:pointer;background:${bg};box-shadow:${sel?'inset 0 0 0 2px oklch(0.28 0.01 70)':'none'};"></span><span style="font:500 9px/1 'IBM Plex Mono';color:oklch(0.55 0.01 70);">${esc(x.km?x.kmLabel:'·')}</span></div>`;
+  }).join('');
+
+  const distBig=d.km?esc(kmShort(d.dist)):'—', distUnit=d.km?'km':'';
+  return `<div style="background:#fff;border:1px solid oklch(0.92 0.004 80);border-radius:22px;padding:22px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;"><span style="width:14px;height:14px;border-radius:4px;background:${d.color};flex:0 0 14px;"></span><span style="font:600 20px/1.1 'IBM Plex Mono';">${esc(d.type)}</span></div>
+      <span style="background:${d.phaseTint};padding:5px 12px;border-radius:20px;font:500 11px/1 'IBM Plex Sans Thai';color:oklch(0.4 0.01 70);white-space:nowrap;">${esc(d.phaseTh)}</span>
+    </div>
+    <div style="font:400 12px/1 'IBM Plex Sans Thai';color:oklch(0.6 0.01 70);margin-bottom:2px;">${esc(d.typeTh)}</div>
+    <div style="font:400 13px/1.3 'IBM Plex Sans Thai';color:oklch(0.5 0.01 70);margin-bottom:18px;">${esc(dateThai(d))}</div>
+    <div style="display:flex;align-items:baseline;gap:7px;margin-bottom:18px;"><span style="font:600 46px/1 'IBM Plex Mono';color:oklch(0.26 0.01 70);">${distBig}</span><span style="font:500 16px/1 'IBM Plex Mono';color:oklch(0.6 0.01 70);">${distUnit}</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;">
+      <div style="background:oklch(0.975 0.004 80);border-radius:13px;padding:13px 14px;"><div style="font:500 9px/1 'IBM Plex Mono';letter-spacing:0.1em;color:oklch(0.6 0.01 70);text-transform:uppercase;margin-bottom:7px;">เพซ Pace</div><div style="font:600 14px/1.3 'IBM Plex Mono';">${esc(d.pace||'—')}</div></div>
+      <div style="background:oklch(0.975 0.004 80);border-radius:13px;padding:13px 14px;"><div style="font:500 9px/1 'IBM Plex Mono';letter-spacing:0.1em;color:oklch(0.6 0.01 70);text-transform:uppercase;margin-bottom:7px;">โซน HR</div><div style="font:600 14px/1.3 'IBM Plex Mono';">${esc(d.hr||'—')}</div></div>
+    </div>
+    <div style="background:oklch(0.975 0.004 80);border-radius:13px;padding:13px 14px;margin-bottom:18px;"><div style="font:500 9px/1 'IBM Plex Mono';letter-spacing:0.1em;color:oklch(0.6 0.01 70);text-transform:uppercase;margin-bottom:7px;">จุดประสงค์ Purpose</div><div style="font:400 13px/1.5 'IBM Plex Sans Thai';color:oklch(0.42 0.01 70);">${esc(d.note||'—')}</div></div>
+    <div>
+      <div style="font:500 9px/1 'IBM Plex Mono';letter-spacing:0.1em;color:oklch(0.65 0.01 70);text-transform:uppercase;margin-bottom:10px;">สัปดาห์ที่ ${d.week} / ${days[days.length-1].week} · ${esc(d.phaseTh)}</div>
+      <div style="display:flex;gap:5px;">${strip}</div>
+    </div>
+  </div>`;
+}
+</script>
+</body>
+</html>
